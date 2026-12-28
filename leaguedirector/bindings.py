@@ -5,6 +5,7 @@ from ctypes import *
 from PySide6.QtGui import *
 from PySide6.QtCore import *
 from PySide6.QtWidgets import *
+from leaguedirector import macos
 
 
 class KeyboardHook(QThread):
@@ -27,8 +28,6 @@ class KeyboardHook(QThread):
         self.running = False
         if platform.system() == 'Windows':
             self.stop_windows()
-        elif platform.system() == 'Darwin':
-            self.stop_mac()
 
     def eventFilter(self, object, event):
         if event.type() == QEvent.ActivationChange:
@@ -43,8 +42,6 @@ class KeyboardHook(QThread):
         self.tid = threading.get_ident()
         if platform.system() == 'Windows':
             self.run_windows()
-        elif platform.system() == 'Darwin':
-            self.run_mac()
 
     def stop_windows(self):
         windll.user32.PostThreadMessageA(self.tid, 18, 0, 0)
@@ -84,55 +81,6 @@ class KeyboardHook(QThread):
 
         windll.user32.UnhookWindowsHookEx(hook)
 
-    def stop_mac(self):
-        from Quartz import CFRunLoopStop
-        if hasattr(self, 'runLoop'):
-            CFRunLoopStop(self.runLoop)
-
-    def run_mac(self):
-        from Quartz import (
-            CGEventTapCreate,
-            CFMachPortCreateRunLoopSource,
-            CFRunLoopAddSource,
-            CFRunLoopGetCurrent,
-            CGEventTapEnable,
-            CGEventMaskBit,
-            CFRunLoopRun,
-            CGEventGetIntegerValueField,
-            CGEventPostToPid,
-            kCGEventKeyDown,
-            kCGEventKeyUp,
-            kCGEventFlagsChanged,
-            kCGSessionEventTap,
-            kCGHeadInsertEventTap,
-            kCGEventTargetUnixProcessID,
-            kCFAllocatorDefault,
-            kCFRunLoopDefaultMode,
-        )
-        pid = QCoreApplication.applicationPid()
-
-        def callback(proxy, type, event, refcon):
-            if self.pid == CGEventGetIntegerValueField(event, kCGEventTargetUnixProcessID):
-                CGEventPostToPid(pid, event)
-            return event
-
-        tap = CGEventTapCreate(
-            kCGSessionEventTap,
-            kCGHeadInsertEventTap,
-            0,
-            CGEventMaskBit(kCGEventKeyDown) |
-            CGEventMaskBit(kCGEventKeyUp) |
-            CGEventMaskBit(kCGEventFlagsChanged),
-            callback,
-            None
-        )
-        if tap:
-            source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-            self.runLoop = CFRunLoopGetCurrent()
-            CFRunLoopAddSource(self.runLoop, source, kCFRunLoopDefaultMode)
-            CGEventTapEnable(tap, True)
-            CFRunLoopRun()
-
 
 class Bindings(QObject):
     triggered = Signal(str)
@@ -154,13 +102,22 @@ class Bindings(QObject):
             shortcut.activatedAmbiguously.connect(functools.partial(self.activated, name))
             self.shortcuts[name] = shortcut
             self.defaults[name] = default
-        self.hook = KeyboardHook(window)
-        self.hook.start()
+        if platform.system() == 'Darwin':
+            self.hook = macos.KeyboardHook(self.pressedInGame)
+            QCoreApplication.instance().aboutToQuit.connect(self.hook.stop)
+        else:
+            self.hook = KeyboardHook(window)
+            self.hook.start()
 
     def activated(self, name):
         sequence = self.shortcuts[name].key()
         for name, shortcut in self.shortcuts.items():
             if shortcut.key() == sequence:
+                self.triggered.emit(name)
+
+    def pressedInGame(self, sequences):
+        for name, binding in self.getBindings().items():
+            if binding and macos.parseSequence(binding) in sequences:
                 self.triggered.emit(name)
 
     def getBindings(self):

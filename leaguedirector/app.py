@@ -4,11 +4,13 @@ import json
 import functools
 import logging
 import logging.handlers
+import platform
 import leaguedirector
 from PySide6.QtGui import *
 from PySide6.QtCore import *
 from PySide6.QtWidgets import *
 from PySide6.QtNetwork import *
+from leaguedirector import macos
 from leaguedirector.widgets import *
 from leaguedirector.sequencer import *
 from leaguedirector.enable import *
@@ -470,7 +472,7 @@ class RecordingWindow(VBoxWidget):
         self.setOutputDirectory(QFileDialog.getExistingDirectory(self, 'Select Output Directory', self.outputPath))
 
     def openRecording(self, item):
-        QDesktopServices.openUrl(QUrl('file:///{}'.format(item.text())))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(item.text()))
 
     def stopRecording(self):
         self.api.recording.update({'recording' : False})
@@ -491,7 +493,7 @@ class RecordingWindow(VBoxWidget):
     def setOutputDirectory(self, path):
         if os.path.exists(path):
             self.outputPath = path
-            self.outputLabel.setText("<a href=\"file:///{}\">{}</a>".format(path, path))
+            self.outputLabel.setText("<a href=\"{}\">{}</a>".format(QUrl.fromLocalFile(path).toEncoded().data().decode(), path))
 
     def recordSequence(self):
         self.api.sequence.setSequencing(True)
@@ -871,7 +873,14 @@ class ConnectWindow(QDialog):
         path = item.text()
         checked = item.checkState() == Qt.Checked
         if checked != isGameEnabled(path):
-            setGameEnabled(path, checked)
+            try:
+                setGameEnabled(path, checked)
+            except OSError as error:
+                logging.error('Unable to change %s: %s', path, error)
+                message = 'Unable to change {}\n\n{}'.format(path, error.strerror)
+                if platform.system() == 'Darwin':
+                    message += '\n\n' + macos.APP_MANAGEMENT_HELP
+                QMessageBox.warning(self, 'League Director', message)
             self.reload()
 
     def reload(self):
@@ -993,6 +1002,11 @@ class LeagueDirector(object):
             logging.critical('(QT) %s', msgString)
 
     def setupBindings(self):
+        # Qt calls the command key Ctrl on macOS. Command + Space opens Spotlight
+        # and the main delete key on Apple keyboards is what Qt calls Backspace.
+        mac = platform.system() == 'Darwin'
+        playSequence = 'Shift+Space' if mac else 'Ctrl+Space'
+        deleteKeyframe = 'Backspace' if mac else 'Del'
         return Bindings(self.window, self.settings.value('bindings', {}), [
             ('play_pause',                  'Play / Pause',                     'Space'),
             ('camera_up',                   'Camera Up',                        ''),
@@ -1047,12 +1061,12 @@ class LeagueDirector(object):
             ('show_champions',             'Show Champions',                  ''),
             ('show_minions',             'Show Minions',                  ''),
             ('show_particles',              'Show Particles',                   ''),
-            ('sequence_play',               'Play Sequence',                    'Ctrl+Space'),
+            ('sequence_play',               'Play Sequence',                    playSequence),
             ('sequence_apply',              'Apply Sequence',                   '\\'),
             ('sequence_new',                'New Sequence',                     'Ctrl+N'),
             ('sequence_copy',               'Copy Sequence',                    ''),
             ('sequence_clear',              'Clear Sequence',                   ''),
-            ('sequence_del_kf',             'Delete Keyframe',                  'Del'),
+            ('sequence_del_kf',             'Delete Keyframe',                  deleteKeyframe),
             ('sequence_next_kf',            'Select Next Keyframe',             ''),
             ('sequence_prev_kf',            'Select Prev Keyframe',             ''),
             ('sequence_adj_kf',             'Select Adjacent Keyframes',        ''),

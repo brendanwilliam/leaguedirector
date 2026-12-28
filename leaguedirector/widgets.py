@@ -1,4 +1,5 @@
 import os
+import sys
 from PySide6.QtGui import *
 from PySide6.QtCore import *
 from PySide6.QtWidgets import *
@@ -12,8 +13,12 @@ def schedule(interval, callback):
 
 
 def respath(*args):
-    directory = os.path.abspath(os.path.join(os.curdir, 'resources'))
-    return os.path.join(directory, *args)
+    # Don't rely on the working directory, it is / for an app opened from Finder
+    if getattr(sys, 'frozen', False):
+        base = sys._MEIPASS
+    else:
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir)
+    return os.path.abspath(os.path.join(base, 'resources', *args))
 
 
 def userpath(*args):

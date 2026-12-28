@@ -1,14 +1,15 @@
 import os
+import re
 import psutil
 import platform
 import logging
-import subprocess
-from PySide6.QtCore import *
+from leaguedirector import macos
 
 def findWindowsInstalled(paths):
     """
     Find games install in the windows registry.
     """
+    from PySide6.QtCore import QSettings
     settings = QSettings('HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall', QSettings.NativeFormat);
     for key in settings.allKeys():
         if key.startswith('Riot Game league_of_legends') and key.endswith('InstallLocation'):
@@ -34,29 +35,12 @@ def findWindowsCached(paths):
     will keep track of league of legends clients that have been started
     on this machine.
     """
+    from PySide6.QtCore import QSettings
     settings = QSettings('HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache', QSettings.NativeFormat);
     for key in settings.allKeys():
         index = key.lower().find('league of legends.exe')
         if index > 0:
             paths.append(key[0:index])
-
-def findMacInstalled(paths):
-    """
-    Ask the mac system profiler to list all installed apps.
-    """
-    query = 'kMDItemCFBundleIdentifier==com.riotgames.leagueoflegends'
-    for line in subprocess.check_output(['mdfind', query]).splitlines():
-        paths.append(line.decode())
-
-def findMacRunning(paths):
-    """
-    List all the running league client processes.
-    """
-    for process in psutil.process_iter(attrs=['name']):
-        if process.info['name'].lower() == 'leagueclient':
-            path = process.exe().split('/Contents/LoL/RADS/')
-            if len(path) == 2:
-                paths.append(path[0])
 
 def findInstalledGames():
     paths = []
@@ -67,8 +51,8 @@ def findInstalledGames():
         findWindowsRunning(paths)
         findWindowsCached(paths)
     elif platform.system() == 'Darwin':
-        findMacInstalled(paths)
-        findMacRunning(paths)
+        macos.findInstalled(paths)
+        macos.findRunning(paths)
     
     # Make sure all paths are valid and formatted the same
     paths = [configFilePath(os.path.abspath(path)) for path in paths]
@@ -79,7 +63,7 @@ def findInstalledGames():
 def configFilePath(path):
     path = os.path.abspath(path)
     if platform.system() == 'Darwin':
-        path = os.path.join(path, 'Contents', 'LoL')
+        return macos.configFilePath(path)
     config = os.path.join(path, 'DATA', 'CFG', 'game.cfg')
     if os.path.isfile(config):
         return config
@@ -90,15 +74,55 @@ def configFilePath(path):
     if os.path.isfile(config):
         return config
 
+def findReplayOption(lines):
+    """
+    Search the lines of a game.cfg for the [General] section and the
+    EnableReplayApi option inside of it. Returns the index of both or None.
+    """
+    section = None
+    for index, line in enumerate(lines):
+        line = line.strip().lower()
+        if line.startswith(b'['):
+            if section is not None:
+                break
+            if line == b'[general]':
+                section = index
+        elif section is not None and re.match(rb'enablereplayapi\s*=', line):
+            return section, index
+    return section, None
+
 def isGameEnabled(path):
     if os.path.isfile(path):
-        settings = QSettings(path, QSettings.IniFormat)
-        value = settings.value('EnableReplayApi', False)
-        return str(value).lower() in ['true', '1']
+        with open(path, 'rb') as f:
+            lines = f.read().splitlines()
+        _, option = findReplayOption(lines)
+        if option is not None:
+            return lines[option].split(b'=', 1)[1].strip().lower() in (b'true', b'1')
     return False
 
 def setGameEnabled(path, enabled):
+    """
+    Change only the EnableReplayApi line, leaving the rest of the file alone.
+    Raises OSError if the file can not be written.
+    """
     if os.path.isfile(path):
         logging.info('Setting EnableReplayApi %s=%d', path, enabled)
-        settings = QSettings(path, QSettings.IniFormat)
-        settings.setValue('EnableReplayApi', int(enabled))
+        with open(path, 'r+b') as f:
+            data = f.read()
+            newline = b'\r\n' if b'\r\n' in data or not data else b'\n'
+            value = b'EnableReplayApi=%d' % enabled
+            lines = data.splitlines(keepends=True)
+            section, option = findReplayOption(lines)
+            if option is not None:
+                ending = lines[option][len(lines[option].rstrip(b'\r\n')):]
+                lines[option] = value + ending
+            else:
+                if lines and not lines[-1].endswith(b'\n'):
+                    lines[-1] += newline
+                if section is None:
+                    section = len(lines)
+                    lines.append(b'[General]' + newline)
+                lines.insert(section + 1, value + newline)
+            f.seek(0)
+            f.write(b''.join(lines))
+            f.truncate()
