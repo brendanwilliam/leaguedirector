@@ -4,7 +4,7 @@ import json
 import copy
 import logging
 import functools
-from leaguedirector.widgets import userpath
+from leaguedirector.widgets import respath, userpath
 from PySide6.QtCore import *
 from PySide6.QtNetwork import *
 
@@ -39,17 +39,30 @@ class Resource(QObject):
             super(Resource, self).__setattr__(name, value)
 
     def sslErrors(self, response, errors):
-        allowed = [QSslError.CertificateUntrusted, QSslError.HostNameMismatch, QSslError.CertificateExpired, QSslError.CertificateNotYetValid]
+        # The game uses its own certificate, but that is only expected from this machine
+        if response.url().host() != QUrl(self.host).host():
+            return
+        allowed = [
+            QSslError.CertificateUntrusted,
+            QSslError.HostNameMismatch,
+            QSslError.CertificateExpired,
+            QSslError.CertificateNotYetValid,
+            # These are how the macOS TLS library can describe the same certificate
+            QSslError.SelfSignedCertificate,
+            QSslError.SelfSignedCertificateInChain,
+            QSslError.UnableToGetLocalIssuerCertificate,
+            QSslError.UnableToVerifyFirstCertificate,
+        ]
         response.ignoreSslErrors([e for e in errors if e.error() in allowed])
 
     def manager(self):
         if Resource.network is None:
             # QT does not ship SSL binaries so we have to bundle them in our res directory
-            os.environ['PATH'] = os.path.abspath('resources') + os.pathsep + os.environ['PATH']
+            os.environ['PATH'] = respath() + os.pathsep + os.environ['PATH']
 
             # Then setup our certificate for the lol game client
             configuration = QSslConfiguration.defaultConfiguration()
-            configuration.addCaCertificates(QSslCertificate.fromPath(os.path.abspath('resources/riotgames.pem')))
+            configuration.addCaCertificates(QSslCertificate.fromPath(respath('riotgames.pem')))
             QSslConfiguration.setDefaultConfiguration(configuration)
             Resource.network = QNetworkAccessManager(QCoreApplication.instance())
             Resource.network.sslErrors.connect(self.sslErrors)

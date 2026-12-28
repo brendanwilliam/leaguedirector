@@ -1,3 +1,8 @@
+## Unreleased
+ - Add support for macOS
+ - Enabling the Replay API no longer rewrites the rest of game.cfg
+ - Certificate errors are now only ignored for the local game client
+
 ## 0.1.5
 - Fix detection of League of Legends game clients
 

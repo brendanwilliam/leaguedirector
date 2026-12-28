@@ -1,11 +1,13 @@
 import sys
+import os
 import platform
-from distutils.dir_util import copy_tree
+sys.path.insert(0, os.path.join(SPECPATH, os.pardir))
+from leaguedirector import __version__
 sys.modules['FixTk'] = None
 
 a = Analysis(['../leaguedirector/app.py'],
     binaries = [],
-    datas = [],
+    datas = [('../resources', 'resources')],
     hiddenimports = [],
     hookspath = [],
     runtime_hooks = [],
@@ -31,14 +33,15 @@ coll = COLLECT(exe, a.binaries, a.zipfiles, a.datas,
     upx = True,
     name = 'LeagueDirector'
 )
-copy_tree('../resources/', 'out/dist/LeagueDirector/resources/')
 if platform.system() == 'Darwin':
-    app = BUNDLE(exe,
+    app = BUNDLE(coll,
         icon = '../resources/icon.icns',
         name = 'LeagueDirector.app',
-        bundle_identifier = None,
+        bundle_identifier = 'com.github.brendanwilliam.leaguedirector',
+        version = __version__,
         info_plist = {
-            'NSHighResolutionCapable': 'True'
+            'CFBundleDisplayName': 'League Director',
+            'NSHighResolutionCapable': True,
+            'NSDocumentsFolderUsageDescription': 'League Director keeps its settings, sequences and recordings in Documents/LeagueDirector.',
         },
     )
-    copy_tree('out/dist/LeagueDirector/', 'out/dist/LeagueDirector.app/Contents/MacOS/')

@@ -1,0 +1,5 @@
+# Qt 6.9.2 is the first 6.9 release with the macOS 26 fixes
+PySide6-Essentials==6.9.3
+psutil==5.9.8
+pyobjc-framework-Cocoa==11.1
+pyobjc-framework-Quartz==11.1

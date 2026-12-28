@@ -32,7 +32,7 @@ League Director is a tool for staging and recording videos from League of Legend
 
 ## How To Use
 
-**Note: Windows Only**
+These steps are for Windows. On a Mac, see [macOS](#macos).
 
 1. **[Download League Director](https://github.com/riotgames/leaguedirector/releases/latest)** from the releases page and install.
 2. Start League Director and make sure the checkbox next to your install is checked.
@@ -40,6 +40,35 @@ League Director is a tool for staging and recording videos from League of Legend
 4. Open the options menu (ESC key) in game and ensure your Video Graphics settings are set to Very High. If you did need to change your Video Graphics settings, you'll need to restart the replay to enable the additional rendering features like the skybox.
 5. Select FPS Camera from the Camera Modes drop down in game.
 6. Using the numpad keys (4, 5, 6, 8) and the mouse you can free camera move around. Key bindings for free camera can also be changed inside the game options.
+
+## macOS
+
+There is no Mac download, so run League Director from source or build the app yourself. You need macOS 12 or later and Python 3.10 to 3.13.
+
+```
+$ git clone https://github.com/brendanwilliam/leaguedirector.git
+$ cd leaguedirector
+
+# Run from source
+$ ./run.sh
+
+# Or build build/out/dist/LeagueDirector.app
+$ ./build/build.sh
+```
+
+Then follow the steps above from step 2. Close any running replay before checking the box next to your install. macOS may ask for some permissions, which are all under System Settings > Privacy & Security. If you use `run.sh` they are granted to your terminal rather than to League Director.
+
+| Permission | Why |
+| --- | --- |
+| App Management | To turn on the Replay API, because `game.cfg` is inside of the League of Legends app |
+| Input Monitoring | To use League Director key bindings while the game has focus. Restart League Director after allowing it |
+| Documents folder | Settings, sequences and recordings are kept in `Documents/LeagueDirector`. The game may ask too when recording |
+
+You can also turn on the Replay API by hand. The file is `/Applications/League of Legends.app/Contents/LoL/Config/game.cfg`.
+
+In key bindings `Ctrl` means the Command key and `Meta` means the Control key. Two defaults are different from Windows: Play Sequence is Shift + Space, and Delete Keyframe is the Delete key.
+
+The app is not notarized, so if you copy it to another Mac you will have to allow it in System Settings > Privacy & Security. Rebuilding it can also mean granting the permissions again.
 
 ## Tutorials
 Introduction | Walkthrough
@@ -68,7 +97,7 @@ EnableReplayApi=1
 If the option is already listed make sure it is set to 1. If the option is not listed at all just add it to the bottom of the list. You will need to restart the replay after changing this value for it to take effect.
 
 ## Developing
-To run the source version of this application you need the [latest 3.10.4 version](https://www.python.org/downloads/)  of Python installed. From the windows command line:
+To run the source version of this application you need the [latest 3.10.4 version](https://www.python.org/downloads/)  of Python installed. For macOS see [above](#macos). From the windows command line:
 
 ```
 # Clone this repository
