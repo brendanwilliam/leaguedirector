@@ -1,0 +1,182 @@
+"""
+Runs the real window against a simulated replay API, without the game.
+Needs a Mac with requirements-macos.txt installed.
+Run with: python -m unittest discover tests
+
+The game folder, home folder and port are all temporary, so this never touches
+an installed game, a running replay or your own League Director settings.
+"""
+import os
+import ssl
+import sys
+import json
+import time
+import tempfile
+import threading
+import subprocess
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+if sys.platform != 'darwin':
+    raise unittest.SkipTest('Only runs on macOS')
+try:
+    import PySide6
+except ImportError:
+    raise unittest.SkipTest('PySide6 is not installed')
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtNetwork import QNetworkReply
+from PySide6.QtWidgets import QApplication
+from leaguedirector import api, macos
+from leaguedirector.app import LeagueDirector
+
+CONFIG = b'[General]\r\nEnableReplayApi=0\r\nHeight=1440\r\n'
+GAME_PID = 4242
+REPLAY_WINDOWS = {'render', 'particles', 'visible', 'timeline', 'recording', 'bindings'}
+
+
+class ReplayServer(object):
+    """
+    Stands in for the API that the game serves while a replay is open. Like the
+    game it uses HTTPS with a certificate that the system does not trust.
+    """
+
+    def __init__(self, directory):
+        self.posts = []
+        self.data = {
+            '/replay/game': {'processID': GAME_PID},
+            '/replay/playback': {'length': 1800.0, 'time': 60.0, 'paused': True, 'speed': 1.0},
+        }
+        key, certificate = os.path.join(directory, 'key.pem'), os.path.join(directory, 'cert.pem')
+        subprocess.run([
+            '/usr/bin/openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+            '-subj', '/CN=simulated replay', '-keyout', key, '-out', certificate,
+        ], check=True, capture_output=True)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        replay = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps(replay.data.get(self.path, {})).encode()
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                replay.data.setdefault(self.path, {}).update(data)
+                replay.posts.append((self.path, data))
+                self.do_GET()
+
+            def log_message(self, *args):
+                pass
+
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        # Handshake on the request threads, otherwise stop() can deadlock with a client on this thread
+        self.server.socket = context.wrap_socket(self.server.socket, server_side=True, do_handshake_on_connect=False)
+        self.url = 'https://127.0.0.1:{}'.format(self.server.server_port)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        if self.server:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join()
+            self.server = None
+
+
+class ReplayTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        applications = os.path.join(directory.name, 'Applications')
+        self.config = os.path.join(applications, 'League of Legends.app', 'Contents', 'LoL', 'Config', 'game.cfg')
+        os.makedirs(os.path.dirname(self.config))
+        with open(self.config, 'wb') as f:
+            f.write(CONFIG)
+        self.replay = ReplayServer(directory.name)
+        self.addCleanup(self.replay.stop)
+
+        for patch in (
+            mock.patch.dict(os.environ, HOME=directory.name),
+            # Only find the temporary install, never a real one
+            mock.patch.object(macos, 'APP_DIRECTORIES', (applications,)),
+            mock.patch.object(macos.subprocess, 'check_output', return_value=b''),
+            mock.patch.object(macos, 'findRunning'),
+            # Don't ask for Input Monitoring or look for updates online
+            mock.patch.object(macos.KeyboardHook, 'start'),
+            mock.patch.object(LeagueDirector, 'checkUpdate', lambda self: setattr(self, 'updateAvailable', False)),
+            mock.patch.object(api.Resource, 'host', self.replay.url),
+            mock.patch.object(api.Resource, 'connected', False),
+            mock.patch.object(api.Resource, 'network', None),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        # Skip __init__, which sets up logging and then runs until the app is closed
+        self.director = LeagueDirector.__new__(LeagueDirector)
+        self.director.app = QApplication.instance() or QApplication([])
+        self.director.setup()
+        self.addCleanup(self.closeDirector)
+
+    def closeDirector(self):
+        self.director.timerUpdate.stop()
+        self.director.timerSave.stop()
+        # Let requests finish first, their callbacks use the window
+        replies = api.Resource.network.findChildren(QNetworkReply)
+        self.waitFor(lambda: all(reply.isFinished() for reply in replies), 'Requests did not finish')
+        self.director.window.close()
+        self.director.window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+    def waitFor(self, condition, message):
+        deadline = time.monotonic() + 10
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, message)
+            self.director.app.processEvents()
+            time.sleep(0.01)
+
+    def visibleWindows(self):
+        return {name for name, window in self.director.windows.items() if window.parent().isVisible()}
+
+    def readConfig(self):
+        with open(self.config, 'rb') as f:
+            return f.read()
+
+    def testTickingInstallEnablesReplayApi(self):
+        installs = self.director.windows['connect'].list
+        self.assertEqual([installs.item(i).text() for i in range(installs.count())], [self.config])
+        self.assertEqual(installs.item(0).checkState(), Qt.Unchecked)
+        self.assertEqual(self.readConfig(), CONFIG)
+
+        installs.item(0).setCheckState(Qt.Checked)
+        self.assertEqual(self.readConfig(), CONFIG.replace(b'EnableReplayApi=0', b'EnableReplayApi=1'))
+        self.assertEqual(installs.item(0).checkState(), Qt.Checked)
+
+        installs.item(0).setCheckState(Qt.Unchecked)
+        self.assertEqual(self.readConfig(), CONFIG)
+
+    def testConnectsAndDisconnects(self):
+        self.assertEqual(self.visibleWindows(), {'connect'})
+
+        self.waitFor(lambda: self.visibleWindows() == REPLAY_WINDOWS, 'Did not connect to the replay')
+        self.waitFor(lambda: self.director.bindings.hook.pid == GAME_PID, 'Key bindings were not given the game')
+        self.waitFor(lambda: self.director.api.playback.length == 1800.0, 'Playback was not updated')
+
+        self.replay.stop()
+        self.waitFor(lambda: self.visibleWindows() == {'connect'}, 'Did not notice the replay closing')
+
+    def testChangesAreSentToReplay(self):
+        self.waitFor(lambda: self.director.api.game.connected, 'Did not connect to the replay')
+        self.director.api.render.set('fieldOfView', 55.0)
+        change = ('/replay/render', {'fieldOfView': 55.0})
+        self.waitFor(lambda: change in self.replay.posts, 'The change was not sent')
+
+
+if __name__ == '__main__':
+    unittest.main()
