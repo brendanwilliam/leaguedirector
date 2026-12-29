@@ -282,6 +282,7 @@ class Playback(Resource):
         'speed':    0.0,
         'length':   1.0,
     }
+    speeds = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 
     @property
     def currentTime(self):
@@ -300,6 +301,12 @@ class Playback(Resource):
 
     def setSpeed(self, speed):
         self.speed = speed
+
+    def speedUp(self):
+        self.speed = min((s for s in self.speeds if s > self.speed + 0.01), default=self.speed)
+
+    def speedDown(self):
+        self.speed = max((s for s in self.speeds if s < self.speed - 0.01), default=self.speed)
 
     def adjustTime(self, delta):
         self.time = self.currentTime + delta

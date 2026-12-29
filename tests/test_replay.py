@@ -177,6 +177,14 @@ class ReplayTest(unittest.TestCase):
         change = ('/replay/render', {'fieldOfView': 55.0})
         self.waitFor(lambda: change in self.replay.posts, 'The change was not sent')
 
+    def testReplaySpeedKeys(self):
+        self.waitFor(lambda: self.director.api.playback.speed == 1.0, 'Did not connect to the replay')
+        for keyCode, character, speeds in ((30, ']', (2.0, 4.0, 8.0, 8.0)), (33, '[', (4.0, 2.0, 1.0, 0.5, 0.25, 0.25))):
+            for speed in speeds:
+                self.director.bindings.pressedInGame(macos.pressedSequences(keyCode, 0, character))
+                self.assertEqual(self.director.api.playback.speed, speed)
+        self.waitFor(lambda: self.replay.data['/replay/playback']['speed'] == 0.25, 'The speed was not sent')
+
 
 if __name__ == '__main__':
     unittest.main()

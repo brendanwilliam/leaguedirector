@@ -1,5 +1,6 @@
 ## Unreleased
  - Add support for macOS
+ - Add key bindings for replay speed, [ and ] by default
  - Enabling the Replay API no longer rewrites the rest of game.cfg
  - Certificate errors are now only ignored for the local game client
 

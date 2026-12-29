@@ -820,6 +820,10 @@ class Api(QObject):
             self.render.depthOfFieldFar = self.render.depthOfFieldFar * 0.95
         elif name == 'play_pause':
             self.playback.paused = not self.playback.paused
+        elif name == 'playback_speed_up':
+            self.playback.speedUp()
+        elif name == 'playback_speed_down':
+            self.playback.speedDown()
         elif name == 'time_minus_120':
             self.playback.adjustTime(-120)
         elif name == 'time_minus_60':
@@ -1009,6 +1013,8 @@ class LeagueDirector(object):
         deleteKeyframe = 'Backspace' if mac else 'Del'
         return Bindings(self.window, self.settings.value('bindings', {}), [
             ('play_pause',                  'Play / Pause',                     'Space'),
+            ('playback_speed_up',           'Replay Speed Up',                  ']'),
+            ('playback_speed_down',         'Replay Speed Down',                '['),
             ('camera_up',                   'Camera Up',                        ''),
             ('camera_down',                 'Camera Down',                      ''),
             ('camera_yaw_left',             'Camera Yaw Left',                  ''),
