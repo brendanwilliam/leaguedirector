@@ -47,6 +47,8 @@ class ReplayServer(object):
         self.posts = []
         self.missing = False
         self.requests = 0
+        self.recordingStarted = None
+        self.froze = False
         self.data = {
             '/replay/game': {'processID': GAME_PID},
             '/replay/playback': {'length': 1800.0, 'time': 60.0, 'paused': True, 'speed': 1.0},
@@ -63,6 +65,7 @@ class ReplayServer(object):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 replay.requests += 1
+                replay.record()
                 body = json.dumps(replay.data.get(self.path, {})).encode()
                 self.send_response(404 if replay.missing else 200)
                 self.send_header('Content-Length', str(len(body)))
@@ -71,9 +74,15 @@ class ReplayServer(object):
 
             def do_POST(self):
                 data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-                replay.data.setdefault(self.path, {}).update(data)
                 replay.posts.append((self.path, data))
-                self.do_GET()
+                if self.path == '/replay/recording':
+                    # Like the game, answer with the state from before the change
+                    self.do_GET()
+                    replay.data.setdefault(self.path, {}).update(data)
+                    replay.recordingStarted = time.monotonic() if data['recording'] else None
+                else:
+                    replay.data.setdefault(self.path, {}).update(data)
+                    self.do_GET()
 
             def log_message(self, *args):
                 pass
@@ -84,6 +93,14 @@ class ReplayServer(object):
         self.url = 'https://127.0.0.1:{}'.format(self.server.server_port)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
+
+    def record(self):
+        # Play in real time from the start of the recording. The game stops
+        # answering if it gets to the end time by itself.
+        started, recording = self.recordingStarted, self.data.get('/replay/recording')
+        if started is not None:
+            recording['currentTime'] = recording['startTime'] + time.monotonic() - started
+            self.froze = self.froze or recording['currentTime'] >= recording['endTime']
 
     def stop(self):
         if self.server:
@@ -192,6 +209,30 @@ class ReplayTest(unittest.TestCase):
                 self.waitFor(lambda: self.replay.requests >= requests + 15, 'Requests stopped')
             errors = [line for line in logs.output if '/replay/playback' in line]
             self.assertEqual(len(errors), 1, errors)
+
+    def testRecordingIsStoppedBeforeTheGameEndsIt(self):
+        window, recording = self.director.windows['recording'], self.director.api.recording
+        self.waitFor(lambda: window.endTime.spin.maximum() == 1800.0, 'Did not connect to the replay')
+        # A time from before the recording must not be mistaken for its end
+        self.replay.data['/replay/recording'] = {'recording': False, 'currentTime': 500.0}
+        for codec, start, end, stop in (('webm', 10.0, 10.5, 10.7), ('png', 10.0, 10.5, 10.5), ('webm', 1799.0, 1800.0, 1799.9)):
+            with self.subTest(codec=codec, end=end):
+                self.replay.posts.clear()
+                window.codec.setCurrentText(codec)
+                window.startTime.setValue(start)
+                window.endTime.setValue(end)
+                window.button.click()
+                self.waitFor(lambda: recording.recording, 'Did not start recording')
+                self.waitFor(lambda: recording.stopTime is None, 'Did not stop recording')
+                posts = [data for path, data in self.replay.posts if path == '/replay/recording']
+                self.assertEqual([data['recording'] for data in posts], [True, False])
+                self.assertGreater(posts[0]['endTime'], stop + 50)
+                self.assertEqual(posts[0]['enforceFrameRate'], codec == 'png')
+                stopped = self.replay.data['/replay/recording']['currentTime']
+                self.assertGreaterEqual(stopped, stop)
+                self.assertLess(stopped, stop + 0.4)
+                self.assertFalse(self.replay.froze)
+                self.assertFalse(recording.timer.isActive())
 
     def testReplaySpeedKeys(self):
         self.waitFor(lambda: self.director.api.playback.speed == 1.0, 'Did not connect to the replay')
