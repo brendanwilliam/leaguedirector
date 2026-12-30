@@ -138,6 +138,63 @@ class Recording(Resource):
         'replaySpeed': 0,
     }
 
+    def __init__(self):
+        Resource.__init__(self)
+        self.stopTime = None
+        self.started = False
+        self.waiting = False
+        self.stopSent = 0
+        self.giveUp = 0
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.poll)
+
+    def start(self, startTime, endTime, length, codec, **options):
+        """
+        Record a clip and stop it from here. The game can freeze when a recording
+        reaches its own end time, so it is given one that it will never get to.
+        """
+        # Enforcing the frame rate plays the replay faster than a webm can be
+        # encoded, and stopping loses every frame that is still waiting. Record
+        # webm in real time instead, with a little extra for the last few frames.
+        realTime = codec == 'webm'
+        self.stopTime = min(endTime + (0.2 if realTime else 0), length - 0.1)
+        self.started = False
+        self.waiting = False
+        self.stopSent = 0
+        self.giveUp = time.time() + 10
+        self.timer.start(50)
+        self.update({
+            'recording': True,
+            'codec': codec,
+            'startTime': startTime,
+            'endTime': max(startTime, self.stopTime) + 60,
+            'enforceFrameRate': not realTime,
+            **options
+        })
+
+    def stop(self):
+        self.stopSent = time.time()
+        self.update({'recording': False})
+
+    def poll(self):
+        if not self.waiting:
+            self.waiting = True
+            self.update()
+
+    def finished(self, response):
+        Resource.finished(self, response)
+        self.waiting = False
+        if self.stopTime is None:
+            return
+        # The first response is from before the recording started
+        if self.recording and self.connected:
+            self.started = True
+            if self.currentTime >= self.stopTime and time.time() - self.stopSent > 1:
+                self.stop()
+        elif self.started or not self.connected or time.time() > self.giveUp:
+            self.stopTime = None
+            self.timer.stop()
+
 
 class Render(Resource):
     url = '/replay/render'

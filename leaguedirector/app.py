@@ -462,7 +462,7 @@ class RecordingWindow(VBoxWidget):
         self.form.setVisible(not self.api.recording.recording)
         if self.api.recording.recording:
             self.progress.setMinimum(self.api.recording.startTime * 1000)
-            self.progress.setMaximum(self.api.recording.endTime * 1000)
+            self.progress.setMaximum((self.api.recording.stopTime or self.api.recording.endTime) * 1000)
             self.progress.setValue(self.api.recording.currentTime * 1000)
             if self.api.recording.path not in self.recordings:
                 self.list.addItem(self.api.recording.path)
@@ -475,20 +475,19 @@ class RecordingWindow(VBoxWidget):
         QDesktopServices.openUrl(QUrl.fromLocalFile(item.text()))
 
     def stopRecording(self):
-        self.api.recording.update({'recording' : False})
+        self.api.recording.stop()
 
     def startRecording(self):
         self.api.playback.play()
-        self.api.recording.update({
-            'recording' : True,
-            'codec' : self.codec.currentText(),
-            'startTime' : self.startTime.value(),
-            'endTime' : self.endTime.value(),
-            'framesPerSecond' : self.fps.value(),
-            'enforceFrameRate' : True,
-            'lossless' : self.lossless.value(),
-            'path' : self.outputPath,
-        })
+        self.api.recording.start(
+            startTime = self.startTime.value(),
+            endTime = self.endTime.value(),
+            length = self.api.playback.length,
+            codec = self.codec.currentText(),
+            framesPerSecond = self.fps.value(),
+            lossless = self.lossless.value(),
+            path = self.outputPath,
+        )
 
     def setOutputDirectory(self, path):
         if os.path.exists(path):
