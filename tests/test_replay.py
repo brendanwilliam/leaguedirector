@@ -45,6 +45,8 @@ class ReplayServer(object):
 
     def __init__(self, directory):
         self.posts = []
+        self.missing = False
+        self.requests = 0
         self.data = {
             '/replay/game': {'processID': GAME_PID},
             '/replay/playback': {'length': 1800.0, 'time': 60.0, 'paused': True, 'speed': 1.0},
@@ -60,8 +62,9 @@ class ReplayServer(object):
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                replay.requests += 1
                 body = json.dumps(replay.data.get(self.path, {})).encode()
-                self.send_response(200)
+                self.send_response(404 if replay.missing else 200)
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -176,6 +179,19 @@ class ReplayTest(unittest.TestCase):
         self.director.api.render.set('fieldOfView', 55.0)
         change = ('/replay/render', {'fieldOfView': 55.0})
         self.waitFor(lambda: change in self.replay.posts, 'The change was not sent')
+
+    def testRepeatedErrorsAreLoggedOnce(self):
+        playback = self.director.api.playback
+        for _ in range(2):
+            self.replay.missing = False
+            self.waitFor(lambda: playback.length == 1800.0 and playback.lastError is None, 'Did not connect')
+            with self.assertLogs(level='ERROR') as logs:
+                self.replay.missing = True
+                self.waitFor(lambda: playback.lastError, 'The error was not noticed')
+                requests = self.replay.requests
+                self.waitFor(lambda: self.replay.requests >= requests + 15, 'Requests stopped')
+            errors = [line for line in logs.output if '/replay/playback' in line]
+            self.assertEqual(len(errors), 1, errors)
 
     def testReplaySpeedKeys(self):
         self.waitFor(lambda: self.director.api.playback.speed == 1.0, 'Did not connect to the replay')
