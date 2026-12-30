@@ -21,6 +21,7 @@ class Resource(QObject):
     readonly    = False
     writeonly   = False
     network     = None
+    lastError   = None
 
     def __init__(self):
         super(Resource, self).__setattr__('timestamp', time.time())
@@ -96,12 +97,16 @@ class Resource(QObject):
         error = response.error()
         if error == QNetworkReply.NoError:
             Resource.connected = True
+            self.lastError = None
             self.apply(json.loads(response.readAll().data().decode()))
             self.timestamp = time.time()
         elif error in (QNetworkReply.ConnectionRefusedError, QNetworkReply.TimeoutError):
             Resource.connected = False
-        else:
-            logging.error("Request Failed: {} {}".format(self.url, response.errorString()))
+            self.lastError = None
+        elif response.errorString() != self.lastError:
+            # Requests are made twice a second, so only log an error when it changes
+            self.lastError = response.errorString()
+            logging.error("Request Failed: {} {}".format(self.url, self.lastError))
         self.updated.emit()
 
     def apply(self, data):
@@ -282,6 +287,7 @@ class Playback(Resource):
         'speed':    0.0,
         'length':   1.0,
     }
+    speeds = (0.25, 0.5, 1.0, 2.0, 4.0, 8.0)
 
     @property
     def currentTime(self):
@@ -300,6 +306,12 @@ class Playback(Resource):
 
     def setSpeed(self, speed):
         self.speed = speed
+
+    def speedUp(self):
+        self.speed = min((s for s in self.speeds if s > self.speed + 0.01), default=self.speed)
+
+    def speedDown(self):
+        self.speed = max((s for s in self.speeds if s < self.speed - 0.01), default=self.speed)
 
     def adjustTime(self, delta):
         self.time = self.currentTime + delta
